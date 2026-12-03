@@ -28,7 +28,6 @@ import segment as S  # noqa: E402
 BASE = "https://www.ipa.go.jp/shiken/mondai-kaiotu/"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PER_SPRITE = 10
-LEVELS = 4
 
 # (id, label, attachment dir, file stem, page on ipa.go.jp)
 AM = [
@@ -100,9 +99,14 @@ def answers(pdf_path):
 
 
 def quantise(im):
-    a = np.asarray(im).astype(float)
-    a = np.clip((a - 60) / (215 - 60), 0, 1)
-    return Image.fromarray((np.round(a * (LEVELS - 1)) / (LEVELS - 1) * 255).astype("uint8"))
+    """Reduce to 4 grey levels. The light-grey band keeps figure shading
+    (scanned at roughly 215-230) distinct from the white of the paper."""
+    a = np.asarray(im)
+    out = np.full(a.shape, 255, dtype="uint8")
+    out[a < 238] = 200
+    out[a < 175] = 85
+    out[a < 95] = 0
+    return Image.fromarray(out)
 
 
 def write_exam(exam_id, images, out_dir):
