@@ -143,9 +143,16 @@ def crop_questions(im, bands, starts, left, pad=14):
     w, h = im.size
     right = max(b["x1"] for b in bands[starts[0]:])
     out = []
+    # A thin band just above a question's first line is ruby (furigana) on that
+    # line, so it belongs to that question, not to the end of the previous one.
+    def ruby(i):
+        return (i > 0 and bands[i - 1]["y1"] - bands[i - 1]["y0"] < 14
+                and bands[i]["y0"] - bands[i - 1]["y1"] < 10)
     for k, si in enumerate(starts):
         ei = starts[k + 1] if k + 1 < len(starts) else len(bands)
-        y0, y1 = bands[si]["y0"], bands[ei - 1]["y1"]
+        if ei < len(bands) and ei - 1 > si and ruby(ei):
+            ei -= 1
+        y0, y1 = bands[si - 1 if ruby(si) else si]["y0"], bands[ei - 1]["y1"]
         box = (max(left - pad, 0), max(y0 - pad, 0), min(right + pad, w), min(y1 + pad, h))
         out.append(im.crop(box))
     return out
