@@ -1,4 +1,4 @@
-/* 基本情報 過去問ノート — vanilla JS, no build step.
+/* 情報処理 過去問ノート（基本情報・応用情報）— vanilla JS, no build step.
    Data: data/index.js (window.FE_DATA), data/meta.js (window.FE_META, optional),
          data/exp/<exam>.js (window.FE_EXP[exam], loaded on demand). */
 (function () {
@@ -13,11 +13,35 @@
   // topic index ranges per field, matching the order of META.topics
   var FIELD_OF_TOPIC = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2];
   var STORE_KEY = "fe-study-v1";
+  var FAM_KEY = "fe-study-fam";
+  // Exam families. Every tab shows one family at a time; the switch sits at the top of each tab.
+  var FAMS = {
+    fe: {
+      short: "基本情報", name: "基本情報技術者試験", dojo: "https://www.fe-siken.com/kakomon/",
+      lead: "科目A・午前",
+      pass: "基本情報の科目Aは1,000点満点中600点が合格基準です。正答率60%超を安定して出せることが目安になります。",
+      credit: "出典：独立行政法人情報処理推進機構（IPA）基本情報技術者試験 平成21年度春期〜令和元年度秋期 午前問題、令和5〜8年度 科目A公開問題。問題と正解はIPA公表のもの、解説は本アプリ独自のものです。令和2〜4年度は問題が公開されていません。"
+    },
+    ap: {
+      short: "応用情報", name: "応用情報技術者試験", dojo: "https://www.ap-siken.com/kakomon/",
+      lead: "午前",
+      pass: "応用情報の午前は80問中48問（60点）以上の正解が基準です。午前を通過すると午後（記述式）が採点されます。",
+      credit: "出典：独立行政法人情報処理推進機構（IPA）応用情報技術者試験 平成27年度秋期〜令和7年度秋期 午前問題（直近20回分）。問題と正解はIPA公表のもの、解説は本アプリ独自のものです。午後問題は収録していません。"
+    }
+  };
+  var FAM_ORDER = ["fe", "ap"].filter(function (f) {
+    return window.FE_DATA.exams.some(function (e) { return (e.fam || "fe") === f; });
+  });
   var app = document.getElementById("app");
   var tabsEl = document.getElementById("tabs");
 
   /* ---------- storage ---------- */
   var mem = { h: {}, b: {} }; // h[key] = [lastChoice, correct, wrong, lastTs]; b[key] = 1
+  var fam = FAM_ORDER[0];
+  try {
+    var f0 = localStorage.getItem(FAM_KEY);
+    if (FAM_ORDER.indexOf(f0) >= 0) fam = f0;
+  } catch (e) { /* ignore */ }
   try {
     var raw = localStorage.getItem(STORE_KEY);
     if (raw) { var p = JSON.parse(raw); mem.h = p.h || {}; mem.b = p.b || {}; }
@@ -44,7 +68,24 @@
     EXAMS.forEach(function (ex, e) { ex.q.forEach(function (_, n) { out.push({ e: e, n: n }); }); });
     return out;
   }
-  var ALL = allRefs();
+  function famOf(ex) { return ex.fam || "fe"; }
+  var EVERY = allRefs();
+  var ALL = EVERY.filter(function (r) { return famOf(EXAMS[r.e]) === fam; }); // questions of the selected family
+  function setFam(f) {
+    fam = f;
+    ALL = EVERY.filter(function (r) { return famOf(EXAMS[r.e]) === fam; });
+    try { localStorage.setItem(FAM_KEY, f); } catch (e) { /* ignore */ }
+    var top = { exam: "exams", topic: "topics" }[view.name];
+    if (top) go(top); else render();
+  }
+  function famSwitch() {
+    if (FAM_ORDER.length < 2) return null;
+    return h("div", { class: "seg", role: "group", "aria-label": "試験区分" }, FAM_ORDER.map(function (f) {
+      return h("button", { type: "button", "aria-pressed": f === fam ? "true" : "false",
+        onclick: function () { if (f !== fam) setFam(f); } }, FAMS[f].short);
+    }));
+  }
+  function shortLabel(ex) { return ex.label.replace("年度", "").replace(" 公開問題", "公開"); }
   function tally(refs) {
     var done = 0, ok = 0;
     refs.forEach(function (r) { var v = lastOk(r); if (v !== null) { done++; if (v) ok++; } });
@@ -57,10 +98,10 @@
     return a;
   }
   function dojoUrl(ex, n) {
-    var id = ex.id, base = "https://www.fe-siken.com/kakomon/";
+    var id = ex.id.replace(/^[a-z]+-/, ""), base = FAMS[famOf(ex)].dojo;
     if (ex.kind === "koukai") return { url: base + id.slice(6, 8) + "_haru/", exact: false };
     var dir = id === "2019r01a" ? "01_aki" : /tokubetsu$/.test(id) ? "23_toku"
-      : id.slice(5, 7) + (id.slice(-1) === "a" ? "_aki" : "_haru");
+      : id.slice(5, 7) + (id.slice(-1) === "h" ? "_haru" : "_aki"); // 令和2年度10月試験は 02_aki
     return { url: base + dir + "/q" + (n + 1) + ".html", exact: true };
   }
 
@@ -130,12 +171,15 @@
     var wrong = ALL.filter(function (r) { return lastOk(r) === false; });
     var fresh = ALL.filter(function (r) { return lastOk(r) === null; });
     var marked = ALL.filter(function (r) { return mem.b[key(r)]; });
-    var recent = EXAMS.filter(function (e) { return e.kind === "koukai"; });
-    var recentRefs = ALL.filter(function (r) { return EXAMS[r.e].kind === "koukai"; });
+    var mine = EXAMS.filter(function (e) { return famOf(e) === fam; });
+    var hasKoukai = mine.some(function (e) { return e.kind === "koukai"; });
+    var recent = hasKoukai ? mine.filter(function (e) { return e.kind === "koukai"; }) : mine.slice(0, 4);
+    var recentRefs = ALL.filter(function (r) { return recent.indexOf(EXAMS[r.e]) >= 0; });
 
     app.appendChild(h("header", { class: "stack" }, [
-      h("h1", { text: "基本情報 過去問ノート" }),
-      h("p", { class: "muted small", style: "margin:0", text: "IPA公表の過去問題 " + ALL.length + " 問（科目A・午前）。1問ごとに解説つき。" })
+      h("h1", { text: "情報処理 過去問ノート" }),
+      famSwitch(),
+      h("p", { class: "muted small", style: "margin:0", text: FAMS[fam].name + "：IPA公表の過去問題 " + ALL.length + " 問（" + FAMS[fam].lead + "）。1問ごとに解説つき。" })
     ]));
 
     app.appendChild(h("section", { class: "card stack" }, [
@@ -158,9 +202,11 @@
     ]));
 
     app.appendChild(h("section", { class: "stack" }, [
-      h("div", { class: "section-title", text: "最新の出題傾向（公開問題）" }),
+      h("div", { class: "section-title", text: hasKoukai ? "最新の出題傾向（公開問題）" : "最近の試験回" }),
       h("div", { class: "card stack" }, [
-        h("p", { class: "small muted", style: "margin:0", text: "CBT方式になった令和5年度以降にIPAが公開した科目Aの問題です。いまの試験に最も近いので、まずここから。" }),
+        h("p", { class: "small muted", style: "margin:0", text: hasKoukai
+          ? "CBT方式になった令和5年度以降にIPAが公開した科目Aの問題です。いまの試験に最も近いので、まずここから。"
+          : "直近4回分の午前問題です。新しい回ほどいまの出題傾向に近いので、まずここから。" }),
         bar(tally(recentRefs)),
         h("div", { class: "btn-grid" }, recent.map(function (ex) {
           return btn(ex.label.replace(" 公開問題", ""), function () { go("exam", EXAMS.indexOf(ex)); }, "", null);
@@ -170,7 +216,7 @@
 
     app.appendChild(h("footer", { class: "credit" }, [
       h("p", { style: "margin:0" }, [
-        "出典：独立行政法人情報処理推進機構（IPA）基本情報技術者試験 平成21年度春期〜令和元年度秋期 午前問題、令和5〜8年度 科目A公開問題。問題と正解はIPA公表のもの、解説は本アプリ独自のものです。令和2〜4年度は問題が公開されていません。"
+        FAMS[fam].credit
       ])
     ]));
   }
@@ -178,11 +224,11 @@
   /* ---------- exams ---------- */
   function examRefs(e) { return EXAMS[e].q.map(function (_, n) { return { e: e, n: n }; }); }
   function viewExams() {
-    app.appendChild(h("h1", { text: "試験回から選ぶ" }));
+    app.appendChild(h("div", { class: "stack" }, [h("h1", { text: "試験回から選ぶ" }), famSwitch()]));
     [["公開問題（科目A・各20問）", "koukai"], ["午前試験（各80問）", "am"]].forEach(function (g) {
       var list = h("div", { class: "card list" });
       EXAMS.forEach(function (ex, e) {
-        if (ex.kind !== g[1]) return;
+        if (ex.kind !== g[1] || famOf(ex) !== fam) return;
         var t = tally(examRefs(e));
         list.appendChild(h("button", { class: "item", type: "button", onclick: function () { go("exam", e); } }, [
           h("span", { class: "title", text: ex.label }),
@@ -190,7 +236,7 @@
           bar(t)
         ]));
       });
-      app.appendChild(h("section", { class: "stack" }, [h("div", { class: "section-title", text: g[0] }), list]));
+      if (list.firstChild) app.appendChild(h("section", { class: "stack" }, [h("div", { class: "section-title", text: g[0] }), list]));
     });
   }
   function viewExam(e) {
@@ -201,7 +247,7 @@
     app.appendChild(h("div", { class: "stack" }, [
       h("button", { class: "btn ghost", type: "button", style: "align-self:flex-start", onclick: function () { go("exams"); } }, "← 試験回一覧"),
       h("h1", { text: ex.label }),
-      h("p", { class: "muted small", style: "margin:0", text: "解答済み " + t.done + " / " + t.total + (t.done ? "　正答率 " + pct(t.ok, t.done) + "%" : "") }),
+      h("p", { class: "muted small", style: "margin:0", text: FAMS[famOf(ex)].name + "　解答済み " + t.done + " / " + t.total + (t.done ? "　正答率 " + pct(t.ok, t.done) + "%" : "") }),
       bar(t)
     ]));
     app.appendChild(h("div", { class: "btn-grid" }, [
@@ -234,7 +280,7 @@
   function topicRefs(ti) { return ALL.filter(function (r) { return topicOf(r) === ti; }); }
   function fieldRefs(f) { return ALL.filter(function (r) { return q(r)[1] === f; }); }
   function viewTopics() {
-    app.appendChild(h("h1", { text: "分野から選ぶ" }));
+    app.appendChild(h("div", { class: "stack" }, [h("h1", { text: "分野から選ぶ" }), famSwitch()]));
     var hasTopics = META.topics.length > 0;
     FIELDS.forEach(function (name, f) {
       var refs = fieldRefs(f), t = tally(refs);
@@ -265,7 +311,7 @@
     app.appendChild(h("div", { class: "stack" }, [
       h("button", { class: "btn ghost", type: "button", style: "align-self:flex-start", onclick: function () { go("topics"); } }, "← 分野一覧"),
       h("h1", { text: name }),
-      h("p", { class: "muted small", style: "margin:0", text: "解答済み " + t.done + " / " + t.total + (t.done ? "　正答率 " + pct(t.ok, t.done) + "%" : "") }),
+      h("p", { class: "muted small", style: "margin:0", text: FAMS[fam].name + "　解答済み " + t.done + " / " + t.total + (t.done ? "　正答率 " + pct(t.ok, t.done) + "%" : "") }),
       bar(t)
     ]));
     app.appendChild(h("div", { class: "btn-grid" }, [
@@ -280,7 +326,7 @@
         list.appendChild(h("button", { class: "res", type: "button", onclick: function () { start(name, [r], back); } }, [
           h("span", { class: v === true ? "o" : v === false ? "x" : "muted", text: v === true ? "○" : v === false ? "×" : "・" }),
           h("span", { text: kwOf(r) || "問" + (r.n + 1) }),
-          h("span", { class: "meta muted small", text: EXAMS[r.e].label.replace("年度", "").replace(" 公開問題", "公開") + " 問" + (r.n + 1) })
+          h("span", { class: "meta muted small", text: shortLabel(EXAMS[r.e]) + " 問" + (r.n + 1) })
         ]));
       });
       app.appendChild(h("section", { class: "stack" }, [h("div", { class: "section-title", text: "この分野の問題（新しい順）" }), list]));
@@ -291,14 +337,14 @@
   var confirmReset = false;
   function viewStats() {
     var t = tally(ALL);
-    app.appendChild(h("h1", { text: "成績" }));
+    app.appendChild(h("div", { class: "stack" }, [h("h1", { text: "成績" }), famSwitch()]));
     app.appendChild(h("section", { class: "card stack" }, [
       h("div", { class: "summary" }, [
         h("div", { class: "stat" }, [h("b", { text: t.done + "" }), h("span", { text: "解いた問題 / " + t.total })]),
         h("div", { class: "stat" }, [h("b", { text: t.ok + "" }), h("span", { text: "正解" })]),
         h("div", { class: "stat" }, [h("b", { text: t.done ? pct(t.ok, t.done) + "%" : "–" }), h("span", { text: "正答率" })])
       ]),
-      h("p", { class: "note", style: "margin:0", text: "基本情報の科目Aは1,000点満点中600点が合格基準です。正答率60%超を安定して出せることが目安になります。" })
+      h("p", { class: "note", style: "margin:0", text: FAMS[fam].pass })
     ]));
     var rows = [];
     FIELDS.forEach(function (name, f) { rows.push({ name: name, t: tally(fieldRefs(f)), head: true });
@@ -330,7 +376,7 @@
       h("p", { class: "note", style: "margin:0", text: "記録はこの端末のブラウザーにだけ保存されます。別の端末やブラウザーには引き継がれません。" }),
       confirmReset
         ? h("div", { class: "confirm stack" }, [
-          h("div", { text: "解答の記録と「あとで見直す」の印をすべて消します。元に戻せません。" }),
+          h("div", { text: "基本情報・応用情報の両方について、解答の記録と「あとで見直す」の印をすべて消します。元に戻せません。" }),
           h("div", { class: "row" }, [
             btn("消去する", function () { mem = { h: {}, b: {} }; save(); confirmReset = false; render(); }, "danger"),
             btn("やめる", function () { confirmReset = false; render(); })
@@ -384,6 +430,7 @@
       }, mem.b[k] ? "★ 見直す" : "☆ 見直す")
     ]));
     app.appendChild(h("div", { class: "row" }, [
+      FAM_ORDER.length > 1 ? h("span", { class: "chip solid", text: FAMS[famOf(ex)].short }) : null,
       h("span", { class: "chip", text: FIELDS[d[1]] }),
       ti >= 0 ? h("span", { class: "chip plain", text: META.topics[ti] }) : null,
       hist(r) ? h("span", { class: "small muted", text: "これまで ○" + hist(r)[1] + " ×" + hist(r)[2] }) : null
@@ -473,7 +520,7 @@
       list.appendChild(h("button", { class: "res", type: "button", onclick: function () { s.i = i; go("quiz"); } }, [
         h("span", { class: good ? "o" : "x", text: good ? "○" : "×" }),
         h("span", { text: kwOf(r) || EXAMS[r.e].label + " 問" + (r.n + 1) }),
-        h("span", { class: "meta muted small", text: kwOf(r) ? EXAMS[r.e].label.replace("年度", "").replace(" 公開問題", "公開") + " 問" + (r.n + 1) : "" })
+        h("span", { class: "meta muted small", text: kwOf(r) ? shortLabel(EXAMS[r.e]) + " 問" + (r.n + 1) : "" })
       ]));
     });
     app.appendChild(list);

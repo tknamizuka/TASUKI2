@@ -124,6 +124,12 @@ h2 { font-size: 1.05rem; }
   background: var(--accent-soft); color: var(--accent); white-space: nowrap;
 }
 .chip.plain { background: var(--sunken); color: var(--muted); }
+.chip.solid { background: var(--accent); color: var(--accent-fg); }
+
+/* exam family switch (基本情報 / 応用情報) */
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; background: var(--sunken); border-radius: 10px; }
+.seg button { border: 0; background: none; border-radius: 7px; min-height: 40px; font-weight: 700; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 0 0 1px var(--line); }
 
 /* question grid on the exam page */
 .qgrid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; }

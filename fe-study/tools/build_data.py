@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the question data for the FE study app from IPA's published PDFs.
+"""Build the question data for the FE / AP study app from IPA's published PDFs.
 
     python3 fe-study/tools/build_data.py [--cache DIR]
 
@@ -62,6 +62,39 @@ KOUKAI = [
     ("2024r06", "令和6年度 公開問題", (13, 15)),
     ("2023r05", "令和5年度 公開問題", (13, 15)),
 ]
+# 応用情報技術者試験 午前: the 20 most recent published exams.
+# Exam ids in the app are prefixed "ap-" so they never collide with FE ids.
+AP = [
+    ("2025r07a", "令和7年度 秋期", "2025r07"),
+    ("2025r07h", "令和7年度 春期", "2025r07"),
+    ("2024r06a", "令和6年度 秋期", "2024r06"),
+    ("2024r06h", "令和6年度 春期", "2024r06"),
+    ("2023r05a", "令和5年度 秋期", "2023r05"),
+    ("2023r05h", "令和5年度 春期", "2023r05"),
+    ("2022r04a", "令和4年度 秋期", "2022r04"),
+    ("2022r04h", "令和4年度 春期", "2022r04"),
+    ("2021r03a", "令和3年度 秋期", "2021r03"),
+    ("2021r03h", "令和3年度 春期", "2021r03"),
+    ("2020r02o", "令和2年度 10月", "2020r02"),
+    ("2019r01a", "令和元年度 秋期", "2019h31"),
+    ("2019h31h", "平成31年度 春期", "2019h31"),
+    ("2018h30a", "平成30年度 秋期", "2018h30"),
+    ("2018h30h", "平成30年度 春期", "2018h30"),
+    ("2017h29a", "平成29年度 秋期", "2017h29"),
+    ("2017h29h", "平成29年度 春期", "2017h29"),
+    ("2016h28a", "平成28年度 秋期", "2016h28"),
+    ("2016h28h", "平成28年度 春期", "2016h28"),
+    ("2015h27a", "平成27年度 秋期", "2015h27"),
+]
+# Answer sheets published as an image (no text layer), transcribed by hand:
+# 80 answers, then the first question number of M and of S.
+MANUAL_ANS = {
+    "2022r04h_ap_am_ans.pdf": (
+        "アアウアアエエエイエイウアアエウイウイエ"
+        "ウウウウアウアウアアイウイアエエウエアイ"
+        "エウイウウエイアエアエアウアウエイアイア"
+        "アエイウアアウウエエウウアウイエエアウエ", 51, 61),
+}
 
 
 def fetch(url, path):
@@ -90,6 +123,11 @@ def pdf_links(page_url, cache):
 
 
 def answers(pdf_path):
+    manual = MANUAL_ANS.get(os.path.basename(pdf_path))
+    if manual:
+        letters, m, st = manual
+        return {n: ("アイウエ".index(c), 0 if n < m else 1 if n < st else 2)
+                for n, c in enumerate(letters, 1)}
     text = subprocess.run(["pdftotext", "-layout", pdf_path, "-"],
                           capture_output=True, text=True, check=True).stdout
     out = {}
@@ -129,6 +167,7 @@ def write_exam(exam_id, images, out_dir):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache", default=os.path.join(ROOT, ".cache"))
+    ap.add_argument("--png", help="also write every question as DIR/<exam>/<NN>.png")
     args = ap.parse_args()
     os.makedirs(args.cache, exist_ok=True)
     out_dir = os.path.join(ROOT, "data", "img")
@@ -138,17 +177,21 @@ def main():
     for exam_id, label, _, page in AM:
         links = pdf_links(f"{BASE}{page}.html", args.cache)
         jobs.append((exam_id, label, "am", links[f"{exam_id}_fe_am_qs.pdf"],
-                     links[f"{exam_id}_fe_am_ans.pdf"], None))
+                     links[f"{exam_id}_fe_am_ans.pdf"], None, "fe"))
     for exam_id, label, cats in KOUKAI:
         links = pdf_links(f"{BASE}sg_fe/koukai/{exam_id}.html", args.cache)
         jobs.append((exam_id, label, "koukai", links[f"{exam_id}_fe_kamoku_a_qs.pdf"],
-                     links[f"{exam_id}_fe_kamoku_a_ans.pdf"], cats))
+                     links[f"{exam_id}_fe_kamoku_a_ans.pdf"], cats, "fe"))
+    for exam_id, label, page in AP:
+        links = pdf_links(f"{BASE}{page}.html", args.cache)
+        jobs.append((exam_id, label, "am", links[f"{exam_id}_ap_am_qs.pdf"],
+                     links[f"{exam_id}_ap_am_ans.pdf"], None, "ap"))
     # newest first; within a year autumn (a) is later than spring (h) / 特別
-    jobs.sort(key=lambda j: (j[0][:4], j[0].endswith("a")), reverse=True)
+    jobs.sort(key=lambda j: (j[6] == "fe", j[0][:4], j[0].endswith("a")), reverse=True)
 
     tpl = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "toi_template.npy"))
     exams = []
-    for exam_id, label, kind, q_url, a_url, cats in jobs:
+    for exam_id, label, kind, q_url, a_url, cats, fam in jobs:
         q_pdf = os.path.join(args.cache, q_url.rsplit("/", 1)[-1])
         a_pdf = os.path.join(args.cache, a_url.rsplit("/", 1)[-1])
         fetch(q_url, q_pdf)
@@ -168,11 +211,18 @@ def main():
             cat = [0 if n < cats[0] else 1 if n < cats[1] else 2 for n in range(1, expect + 1)]
         assert len(images) == expect, (exam_id, len(images))
         assert sorted(ans) == list(range(1, expect + 1)), (exam_id, len(ans))
+        if fam != "fe":
+            exam_id = f"{fam}-{exam_id}"
         width, layout = write_exam(exam_id, images, out_dir)
         exams.append({
-            "id": exam_id, "label": label, "kind": kind, "w": width, "pdf": q_url,
+            "id": exam_id, "fam": fam, "label": label, "kind": kind, "w": width, "pdf": q_url,
             "q": [[ans[i + 1][0], cat[i], layout[i][0], layout[i][1]] for i in range(expect)],
         })
+        if args.png:
+            d = os.path.join(args.png, exam_id)
+            os.makedirs(d, exist_ok=True)
+            for i, im in enumerate(images, 1):
+                im.save(os.path.join(d, f"{i:02d}.png"))
         print(exam_id, label, len(images), "questions",
               "T/M/S =", [cat.count(c) for c in range(3)], flush=True)
 
